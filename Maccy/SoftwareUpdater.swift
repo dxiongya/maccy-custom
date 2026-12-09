@@ -1,18 +1,20 @@
+import AppKit
 import Sparkle
 
 @Observable
 class SoftwareUpdater {
   var automaticallyChecksForUpdates = false {
     didSet {
-      updater.automaticallyChecksForUpdates = automaticallyChecksForUpdates
+      updater.automaticallyChecksForUpdates = Self.isCustomFork ? false : automaticallyChecksForUpdates
     }
   }
 
   private var updater: SPUUpdater
   private var automaticallyChecksForUpdatesObservation: NSKeyValueObservation?
+  private static var isCustomFork: Bool { Bundle.main.object(forInfoDictionaryKey: "MaccyUnofficialFork") as? Bool == true }
 
   private let updaterController = SPUStandardUpdaterController(
-    startingUpdater: true,
+    startingUpdater: !SoftwareUpdater.isCustomFork,
     updaterDelegate: nil,
     userDriverDelegate: nil
   )
@@ -32,6 +34,10 @@ class SoftwareUpdater {
   }
 
   func checkForUpdates() {
+    if Self.isCustomFork {
+      NSWorkspace.shared.open(URL(string: "https://github.com/dxiongya/maccy-custom")!)
+      return
+    }
     updater.checkForUpdates()
   }
 }

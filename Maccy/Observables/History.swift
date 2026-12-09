@@ -15,17 +15,147 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   var items: [HistoryItemDecorator] = []
   var pasteStack: PasteStack?
+  var selectedFolderID: String?
+  var favoriteCounts: [String: Int] = [:]
+  var imageCacheGeneration = 0
+
+  var scopedItems: [HistoryItemDecorator] {
+    guard let selectedFolderID else { return all }
+    return all.filter { $0.item.favoriteFolderID == selectedFolderID }
+  }
+
+  func refreshItems() {
+    refreshFavoriteCounts()
+    updateItems(search.search(string: searchQuery, within: scopedItems))
+    AppState.shared.popup.needsResize = true
+  }
+
+  private func refreshFavoriteCounts() {
+    let counts = all.reduce(into: [String: Int]()) { counts, item in
+      if let id = item.item.favoriteFolderID { counts[id, default: 0] += 1 }
+    }
+    if counts != favoriteCounts { favoriteCounts = counts }
+  }
+
+  @MainActor
+  func selectFolder(_ id: String?) {
+    if id != nil, FavoritesVault.shared.isEnabled {
+      guard FavoritesVault.shared.touch() else { FavoritesVault.shared.requestUnlock(); return }
+    }
+    selectedFolderID = id
+    refreshItems()
+    AppState.shared.navigator.select(item: items.first)
+  }
+
+  static func orderedFavoriteFolderIDs(_ folders: [String: String]) -> [String] {
+    folders.keys.sorted {
+      if $0 == "default" { return $1 != "default" }
+      if $1 == "default" { return false }
+      let comparison = (folders[$0] ?? "").localizedStandardCompare(folders[$1] ?? "")
+      return comparison == .orderedSame ? $0 < $1 : comparison == .orderedAscending
+    }
+  }
+
+  @MainActor
+  func selectAdjacentFolder(direction: Int) {
+    guard direction == -1 || direction == 1 else { return }
+    if FavoritesVault.shared.isEnabled && FavoritesVault.shared.isLocked {
+      if direction == 1 { FavoritesVault.shared.requestUnlock() }
+      return
+    }
+    let tabs: [String?] = [nil] + Self.orderedFavoriteFolderIDs(FavoritesVault.shared.folderNames).map { Optional($0) }
+    let current = tabs.firstIndex(of: selectedFolderID) ?? 0
+    let next = min(max(current + direction, 0), tabs.count - 1)
+    guard tabs[next] != selectedFolderID else { return }
+    let navigator = AppState.shared.navigator
+    navigator.hoverSelectionWhileKeyboardNavigating = nil
+    navigator.isKeyboardNavigating = true
+    navigator.isManualMultiSelect = false
+    selectFolder(tabs[next])
+  }
+
+  @MainActor
+  func setFavorite(_ item: HistoryItemDecorator, folderID: String?, note: String? = nil) throws {
+    guard !item.isRetired, all.contains(item) else { return }
+    guard !FavoritesVault.shared.isBusy else { throw VaultFailure.busy }
+    if FavoritesVault.shared.isEnabled {
+      guard let folderID else { throw VaultFailure.plaintextExport }
+      try FavoritesVault.shared.save(item, folder: folderID, note: note ?? item.item.note)
+      sessionLog.removeValues { $0.vaultID != nil }
+      return
+    }
+    if let folderID, FavoritesVault.shared.folderNames[folderID] == nil { return }
+    let previous = item.item.favoriteFolderID
+    let previousNote = item.item.note
+    item.item.favoriteFolderID = folderID
+    if let note { item.item.note = note }
+    do {
+      try Storage.shared.context.save()
+    } catch {
+      item.item.favoriteFolderID = previous
+      item.item.note = previousNote
+      throw error
+    }
+    if selectedFolderID == nil {
+      // Saving from History does not alter its rows or order. Avoid re-searching,
+      // reassigning every shortcut and animating the entire list on each save.
+      refreshFavoriteCounts()
+    } else {
+      refreshItems()
+    }
+    if !items.contains(item) {
+      AppState.shared.navigator.select(item: items.first)
+    }
+  }
+
+  @MainActor
+  @discardableResult
+  func createFavoriteFolder(named name: String) -> String? {
+    guard !FavoritesVault.shared.isBusy, FavoritesVault.shared.canAccess else { return nil }
+    let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    var folders = FavoritesVault.shared.folderNames
+    guard !name.isEmpty, !folders.values.contains(where: {
+      $0.localizedCaseInsensitiveCompare(name) == .orderedSame
+    }) else { return nil }
+    let id = UUID().uuidString
+    folders[id] = name
+    do {
+      if FavoritesVault.shared.isEnabled { try FavoritesVault.shared.updateFolders(folders) }
+      else { Defaults[.favoriteFolders] = folders }
+    } catch { FavoritesVault.shared.lastError = error.localizedDescription; return nil }
+    return id
+  }
+
+  @MainActor
+  func renameFavoriteFolder(_ id: String, to name: String) -> Bool {
+    guard !FavoritesVault.shared.isBusy, FavoritesVault.shared.canAccess else { return false }
+    var folders = FavoritesVault.shared.folderNames
+    let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard folders[id] != nil, !name.isEmpty,
+          !folders.contains(where: {
+            $0.key != id && $0.value.localizedCaseInsensitiveCompare(name) == .orderedSame
+          }) else { return false }
+    folders[id] = name
+    do {
+      if FavoritesVault.shared.isEnabled { try FavoritesVault.shared.updateFolders(folders) }
+      else { Defaults[.favoriteFolders] = folders }
+    } catch { FavoritesVault.shared.lastError = error.localizedDescription; return false }
+    return true
+  }
 
   var pinnedItems: [HistoryItemDecorator] { items.filter(\.isPinned) }
   var unpinnedItems: [HistoryItemDecorator] { items.filter(\.isUnpinned) }
 
   var searchQuery: String = "" {
     didSet {
+      // The search field can commit its unchanged text when a popover takes focus.
+      // That is not a new search and must not reset selection or scroll the list.
+      guard searchQuery != oldValue else { return }
       throttler.throttle { [self] in
-        updateItems(search.search(string: searchQuery, within: all))
+        refreshItems()
 
         if searchQuery.isEmpty {
-          AppState.shared.navigator.select(item: unpinnedItems.first)
+          AppState.shared.navigator.select(item: unpinnedItems.first ?? pinnedItems.first)
         } else {
           AppState.shared.navigator.highlightFirst()
         }
@@ -58,6 +188,12 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   @ObservationIgnored
   private var sessionLog: [Int: HistoryItem] = [:]
+
+  @MainActor
+  func releaseImagesWhenHidden() {
+    all.forEach { $0.cleanupImages() }
+    sessionLog.removeValues { model in !all.contains { $0.item === model } }
+  }
 
   // The distinction between `all` and `items` is the following:
   // - `all` stores all history items, even the ones that are currently hidden by a search
@@ -103,10 +239,14 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   @MainActor
   func load() async throws {
-    let descriptor = FetchDescriptor<HistoryItem>()
+    FavoritesVault.shared.initialize()
+    let descriptor = FetchDescriptor<HistoryItem>(predicate: #Predicate { $0.vaultID == nil })
     let results = try Storage.shared.context.fetch(descriptor)
-    all = sorter.sort(results).map { HistoryItemDecorator($0) }
-    items = all
+    // Keep one live decorator per model, including rows retained by SwiftUI/preview.
+    let existing = Dictionary(uniqueKeysWithValues: all.map { ($0.item.persistentModelID, $0) })
+    all = sorter.sort(results).map { existing[$0.persistentModelID] ?? HistoryItemDecorator($0) }
+    synchronizeVaultItems()
+    refreshItems()
 
     limitHistorySize(to: Defaults[.size])
 
@@ -119,7 +259,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   @MainActor
   private func limitHistorySize(to maxSize: Int) {
-    let unpinned = all.filter(\.isUnpinned)
+    let unpinned = all.filter(\.isDisposable)
     if unpinned.count >= maxSize {
       unpinned[maxSize...].forEach(delete)
     }
@@ -127,7 +267,8 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   @MainActor
   func insertIntoStorage(_ item: HistoryItem) throws {
-    logger.info("Inserting item with id '\(item.title)'")
+    guard item.vaultID == nil else { throw VaultFailure.locked }
+    logger.info("Inserting clipboard item")
     Storage.shared.context.insert(item)
     Storage.shared.context.processPendingChanges()
     try? Storage.shared.context.save()
@@ -145,21 +286,22 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
     var removedItemIndex: Int?
     if let existingHistoryItem = findSimilarItem(item) {
+      removedItemIndex = all.firstIndex(where: { $0.item == existingHistoryItem })
+      if let removedItemIndex { cleanup(all[removedItemIndex]) }
       if isModified(item) == nil {
         transferContents(from: existingHistoryItem, to: item)
       }
       item.firstCopiedAt = existingHistoryItem.firstCopiedAt
       item.numberOfCopies += existingHistoryItem.numberOfCopies
       item.pin = existingHistoryItem.pin
+      item.favoriteFolderID = existingHistoryItem.favoriteFolderID
+      item.note = existingHistoryItem.note
       item.title = existingHistoryItem.title
       if !item.fromMaccy {
         item.application = existingHistoryItem.application
       }
       logger.info("Removing duplicate item '\(item.title)'")
-      removedItemIndex = all.firstIndex(where: { $0.item == existingHistoryItem })
-      if let removedItemIndex {
-        cleanup(all[removedItemIndex])
-      }
+      sessionLog = sessionLog.mapValues { $0 === existingHistoryItem ? item : $0 }
       deleteFromStorage(existingHistoryItem)
       if let removedItemIndex {
         all.remove(at: removedItemIndex)
@@ -172,9 +314,15 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
     // Remove exceeding items. Do this after the item is added to avoid removing something
     // if a duplicate was found as then the size already stayed the same.
-    limitHistorySize(to: Defaults[.size] - 1)
+    let isDisposable = item.pin == nil && item.favoriteFolderID == nil
+    limitHistorySize(to: Defaults[.size] - (isDisposable ? 1 : 0))
 
     sessionLog[Clipboard.shared.changeCount] = item
+    // Change-count aliases exist only for recent clipboard modifications.
+    if sessionLog.count > 512 {
+      let oldest = sessionLog.keys.sorted().prefix(sessionLog.count - 512)
+      for change in oldest { sessionLog.removeValue(forKey: change) }
+    }
 
     var itemDecorator: HistoryItemDecorator
     if let pin = item.pin {
@@ -197,6 +345,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       AppState.shared.popup.needsResize = true
     }
 
+    refreshItems()
     return itemDecorator
   }
 
@@ -215,24 +364,24 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   @MainActor
   func clear() {
+    guard !FavoritesVault.shared.isBusy else { return }
     withLogging("Clearing history") {
       all.forEach { item in
-        if item.isUnpinned {
+        if item.isDisposable {
           cleanup(item)
         }
       }
-      all.removeAll(where: \.isUnpinned)
-      sessionLog.removeValues { $0.pin == nil }
-      items = all
+      all.removeAll(where: \.isDisposable)
+      sessionLog.removeValues { $0.pin == nil && $0.favoriteFolderID == nil && $0.vaultID == nil }
+      refreshItems()
 
       try? Storage.shared.context.transaction {
-        try? Storage.shared.context.delete(
-          model: HistoryItem.self,
-          where: #Predicate { $0.pin == nil }
-        )
+        let candidates = try Storage.shared.context.fetch(FetchDescriptor<HistoryItem>(
+          predicate: #Predicate { $0.pin == nil && $0.favoriteFolderID == nil }))
+        for model in candidates where model.vaultID == nil { deleteFromStorage(model) }
         try? Storage.shared.context.delete(
           model: HistoryItemContent.self,
-          where: #Predicate { $0.item?.pin == nil }
+          where: #Predicate { $0.item?.pin == nil && $0.item?.favoriteFolderID == nil }
         )
       }
       Storage.shared.context.processPendingChanges()
@@ -248,13 +397,17 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   @MainActor
   func clearAll() {
+    guard !FavoritesVault.shared.isBusy else { return }
+    // "Clear all" must not silently erase an inaccessible encrypted collection.
+    // Encrypted favorites are deleted individually, after authentication.
     withLogging("Clearing all history") {
-      all.forEach { item in
+      all.filter { $0.item.vaultID == nil }.forEach { item in
         cleanup(item)
       }
-      all.removeAll()
+      all.removeAll { $0.item.vaultID == nil }
       sessionLog.removeAll()
       items = all
+      favoriteCounts = [:]
 
       do {
         let context = Storage.shared.context
@@ -264,14 +417,15 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
             model: HistoryItemContent.self,
             where: #Predicate { $0.item == nil }
           )
-          try context.delete(model: HistoryItem.self)
-          try context.delete(model: HistoryItemContent.self)
+          try context.delete(model: HistoryItem.self, where: #Predicate { $0.vaultID == nil })
+          try context.delete(model: HistoryItemContent.self, where: #Predicate { $0.item?.vaultID == nil })
         }
       } catch {
         logger.error("Failed to clear storage: \(String(reflecting: error))")
       }
       Storage.shared.context.processPendingChanges()
       try? Storage.shared.context.save()
+      refreshItems()
     }
 
     Clipboard.shared.clear()
@@ -283,20 +437,25 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   @MainActor
   func delete(_ item: HistoryItemDecorator?) {
-    guard let item else { return }
+    guard let item, !item.isRetired, !FavoritesVault.shared.isBusy else { return }
+    if item.item.vaultID != nil {
+      do { try FavoritesVault.shared.delete(item) }
+      catch { FavoritesVault.shared.lastError = error.localizedDescription }
+      return
+    }
 
+    let model = item.item
     cleanup(item)
+    all.removeAll { $0 == item }
+    items.removeAll { $0 == item }
+    sessionLog.removeValues { $0 === model }
     withLogging("Removing history item") {
-      deleteFromStorage(item.item)
+      deleteFromStorage(model)
       Storage.shared.context.processPendingChanges()
       try? Storage.shared.context.save()
     }
 
-    all.removeAll { $0 == item }
-    items.removeAll { $0 == item }
-    sessionLog.removeValues { $0 == item.item }
-
-    updateUnpinnedShortcuts()
+    refreshItems()
     Task {
       AppState.shared.popup.needsResize = true
     }
@@ -311,25 +470,38 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   @MainActor
   private func deleteFromStorage(_ item: HistoryItem) {
+    item.retireFromStorage()
     deleteContents(of: item)
     Storage.shared.context.delete(item)
   }
 
   @MainActor
   private func deleteContents(of item: HistoryItem) {
-    item.contents.forEach(Storage.shared.context.delete)
+    let contents = item.contents
+    item.contents = []
+    contents.forEach(Storage.shared.context.delete)
   }
 
   @MainActor
   private func cleanup(_ item: HistoryItemDecorator) {
-    item.cleanupImages()
+    item.retire()
+    let app = AppState.shared
+    if app.navigator.selection.items.contains(item) {
+      app.navigator.selectWithoutScrolling()
+    }
+    if app.keyboardFavoritePicker?.item.id == item.id {
+      app.closeKeyboardFavoritePicker()
+    }
+    pasteStack?.items.removeAll { $0.id == item.id }
   }
 
   @MainActor
   func select(_ item: HistoryItemDecorator?, flags modifierFlags: NSEvent.ModifierFlags) {
-    guard let item else {
+    guard let item, !item.isRetired else {
       return
     }
+    guard !FavoritesVault.shared.isBusy else { return }
+    if item.item.vaultID != nil && !FavoritesVault.shared.touch() { return }
 
     if modifierFlags.isEmpty {
       AppState.shared.popup.close()
@@ -448,9 +620,15 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   @MainActor
   func togglePin(_ item: HistoryItemDecorator?) {
-    guard let item else { return }
+    guard let item, !item.isRetired, !FavoritesVault.shared.isBusy else { return }
+    if item.item.vaultID != nil && !FavoritesVault.shared.touch() { return }
 
+    let previousPin = item.item.pin
     item.togglePin()
+    if item.item.vaultID != nil {
+      do { try FavoritesVault.shared.saveMetadata(item) }
+      catch { item.item.pin = previousPin; FavoritesVault.shared.lastError = error.localizedDescription; return }
+    }
 
     let sortedItems = sorter.sort(all.map(\.item))
     if let currentIndex = all.firstIndex(of: item),
@@ -459,9 +637,8 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       all.insert(item, at: newIndex)
     }
 
-    items = all
-
-    searchQuery = ""
+    try? Storage.shared.context.save()
+    refreshItems()
     updateUnpinnedShortcuts()
     if item.isUnpinned {
       AppState.shared.navigator.scrollTarget = item.id
@@ -470,7 +647,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   @MainActor
   private func findSimilarItem(_ item: HistoryItem) -> HistoryItem? {
-    if let duplicate = all.first(where: { $0.item != item && $0.item.supersedes(item) }) {
+    if let duplicate = all.first(where: { $0.item.vaultID == nil && $0.item != item && $0.item.supersedes(item) }) {
       return duplicate.item
     }
 
@@ -508,8 +685,29 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   @MainActor
   private func updateTitle(item: HistoryItemDecorator, title: String) {
+    guard item.item.vaultID == nil else { return }
     item.title = title
     item.item.title = title
+  }
+
+  @MainActor
+  func synchronizeVaultItems() {
+    let vault = FavoritesVault.shared
+    let retainedIDs = Set(vault.unlockedItems.map(\.id))
+    for row in all where row.item.vaultID != nil && !retainedIDs.contains(row.id) {
+      row.scrubVaultDisplay()
+    }
+    all.removeAll { $0.item.vaultID != nil || $0.isRetired }
+    all.append(contentsOf: vault.unlockedItems)
+    let order = sorter.sort(all.map(\.item))
+    let decorators = Dictionary(uniqueKeysWithValues: all.map { ($0.item.persistentModelID, $0) })
+    all = order.compactMap { decorators[$0.persistentModelID] }
+    sessionLog.removeValues { $0.vaultID != nil }
+    if let selectedFolderID, vault.folderNames[selectedFolderID] == nil { self.selectedFolderID = nil }
+    if let selected = AppState.shared.navigator.leadHistoryItem, selected.isRetired {
+      AppState.shared.navigator.selectWithoutScrolling()
+    }
+    refreshItems()
   }
 
   private func updateUnpinnedShortcuts() {

@@ -43,8 +43,8 @@ struct ToolbarButton<Label: View>: View {
     Button(action: action) {
       label()
     }
-    .buttonStyle(.plain)
-    .frame(height: 23)
+    .buttonStyle(CompactControlButtonStyle())
+    .frame(height: 24)
     .onHover(perform: { inside in
       if let window = appState.appDelegate?.panel {
         window.isMovableByWindowBackground = !inside
@@ -112,27 +112,27 @@ struct ToolbarView: View {
       if !appState.navigator.selection.isEmpty {
         Spacer()
 
+        if let item = appState.navigator.selection.first {
+          FavoriteButton(item: item, location: "preview")
+            .id(item.id)
+        }
+
         if selectedImageItem != nil {
           ToolbarButton {
             guard let selectedImageText else { return }
-            Clipboard.shared.copyInMaccy(selectedImageText)
+            if selectedImageItem?.item.vaultID != nil { Clipboard.shared.copyVaultText(selectedImageText) }
+            else { Clipboard.shared.copyInMaccy(selectedImageText) }
           } label: {
-            Image(systemName: "text.viewfinder")
+            ClipboardActionIcon(systemName: "text.viewfinder")
           }
           .shortcutKeyHelp(key: "CopyExtractedText", tableName: "PreviewItemView")
           .disabled(selectedImageText == nil)
         }
 
         ToolbarButton {
-          withAnimation {
-            appState.togglePin()
-          }
+          appState.togglePin()
         } label: {
-          if (appState.navigator.selection.items.allSatisfy { $0.isPinned }) {
-            Image(systemName: "pin.slash")
-          } else {
-            Image(systemName: "pin")
-          }
+          ClipboardActionIcon(systemName: shouldUnpin ? "pin.fill" : "pin")
         }
         .shortcutKeyHelp(
           name: .pin,
@@ -145,7 +145,7 @@ struct ToolbarView: View {
         ToolbarButton {
           appState.deleteSelection()
         } label: {
-          Image(systemName: "trash")
+          ClipboardActionIcon(systemName: "trash")
         }
         .shortcutKeyHelp(
           name: .delete,
@@ -159,10 +159,11 @@ struct ToolbarView: View {
         ToolbarButton {
           appState.removePasteStack()
         } label: {
-          Image(systemName: "stop")
+          ClipboardActionIcon(systemName: "stop")
         }
         .accessibilityLabel(Text("toolbar_remove_paste_stack_action"))
       }
     }
+    .foregroundStyle(.secondary)
   }
 }

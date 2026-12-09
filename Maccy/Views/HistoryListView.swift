@@ -75,6 +75,8 @@ struct HistoryListView: View {
     let scrollBottomPadding = bottomSeparatorVisible ? Popup.verticalSeparatorPadding : bottomPadding
 
     VStack(spacing: 0) {
+      FavoriteFoldersView()
+
       if let stack = appState.history.pasteStack,
          !stack.items.isEmpty {
         PasteStackView(stack: stack)
@@ -100,6 +102,17 @@ struct HistoryListView: View {
 
     ScrollView {
       ScrollViewReader { proxy in
+        if appState.history.items.isEmpty, appState.history.selectedFolderID != nil {
+          VStack(spacing: 8) {
+            Image(systemName: "folder").font(.title2)
+            Text(searchQuery.isEmpty ? "No favorites yet" : "No matching favorites")
+            Text("Click the star next to an item to save it here.")
+              .font(.caption)
+          }
+          .foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity)
+          .padding(.vertical, 24)
+        }
         MultipleSelectionListView(items: unpinnedItems) { previous, item, next, index in
           HistoryItemView(item: item, previous: previous, next: next, index: index)
         }
@@ -118,9 +131,8 @@ struct HistoryListView: View {
         }
         .onChange(of: scenePhase) {
           if scenePhase == .active {
+            guard appState.activateHistoryList() else { return }
             searchFocused = true
-            appState.navigator.isKeyboardNavigating = true
-            appState.navigator.select(item: appState.history.unpinnedItems.first ?? appState.history.pinnedItems.first)
             appState.preview.enableAutoOpen()
             appState.preview.resetAutoOpenSuppression()
             appState.preview.startAutoOpen()

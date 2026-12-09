@@ -132,6 +132,7 @@ class Popup {
   }
 
   private func handleEvent(_ event: NSEvent) -> NSEvent? {
+    guard !AppState.shared.isEditingFavorites else { return event }
     switch event.type {
     case .keyDown:
       return handleKeyDown(event)

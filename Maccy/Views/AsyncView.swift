@@ -47,5 +47,6 @@ struct AsyncView<Value, Content: View, Placeholder: View>: View {
         viewState = .failed
       }
     }
+    .onDisappear { viewState = .loading }
   }
 }

@@ -21,7 +21,7 @@ struct Select: AppIntent, CustomIntentMigratedAppIntent {
   func perform() async throws -> some IntentResult & ReturnsValue<String> {
     let items = AppState.shared.history.items
     let index = number - positionOffset
-    guard items.count >= index else {
+    guard items.indices.contains(index), items[index].item.vaultID == nil else {
       throw AppIntentError.notFound
     }
 

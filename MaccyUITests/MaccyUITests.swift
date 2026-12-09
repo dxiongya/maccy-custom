@@ -56,6 +56,10 @@ class MaccyUITests: XCTestCase {
       .compactMap { $0.label.components(separatedBy: ", ").first }
   }
 
+  private var rowFavoriteButton: XCUIElement {
+    app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "favorite-row-")).firstMatch
+  }
+
   override func setUp() {
     super.setUp()
 
@@ -83,6 +87,57 @@ class MaccyUITests: XCTestCase {
     popUpWithHotkey()
     assertExists(items[copy1])
     assertExists(items[copy2])
+  }
+
+  func testFavoritePickerRenameAndRemove() throws {
+    openFavoritesTestWindow()
+    rowFavoriteButton.click()
+    XCTAssertTrue(app.staticTexts["Save to favorites"].waitForExistence(timeout: 3))
+    app.buttons["Default favorites"].firstMatch.click()
+    XCTAssertTrue(app.buttons["folder-default"].waitForExistence(timeout: 3))
+    assertPasteboardStringEquals(copy1)
+
+    app.buttons["folder-default"].click()
+    XCTAssertTrue(app.buttons["Rename folder"].waitForExistence(timeout: 3))
+    app.buttons["Rename folder"].click()
+    let name = app.textFields["favorite-folder-name"]
+    XCTAssertTrue(name.waitForExistence(timeout: 3))
+    name.click()
+    name.typeKey("a", modifierFlags: [.command])
+    name.typeText("My favorites")
+    name.typeKey(.return, modifierFlags: [])
+    XCTAssertTrue(app.buttons["My favorites"].waitForExistence(timeout: 3))
+    assertPasteboardStringEquals(copy1)
+
+    rowFavoriteButton.click()
+    app.buttons["Remove from favorites"].click()
+    XCTAssertTrue(app.staticTexts.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "No favorites yet")
+    ).firstMatch.waitForExistence(timeout: 3))
+    app.buttons["folder-history"].click()
+    assertExists(items[copy1])
+    assertExists(items[copy2])
+  }
+
+  func testCreateFavoriteFolderAndInlineUnpin() throws {
+    openFavoritesTestWindow()
+    app.buttons["Pin"].firstMatch.click()
+    XCTAssertTrue(app.buttons["Unpin"].firstMatch.waitForExistence(timeout: 3))
+    app.buttons["Unpin"].firstMatch.click()
+    XCTAssertFalse(app.buttons["Unpin"].exists)
+    assertPasteboardStringEquals(copy1)
+
+    rowFavoriteButton.click()
+    app.buttons["favorite-new-folder"].click()
+    let name = app.textFields["favorite-folder-name"]
+    XCTAssertTrue(name.waitForExistence(timeout: 3))
+    name.click()
+    name.typeText("Snippets")
+    name.typeKey(.return, modifierFlags: [])
+    XCTAssertTrue(app.buttons["Snippets"].waitForExistence(timeout: 3))
+    app.buttons["Snippets"].click()
+    XCTAssertTrue(app.buttons["Move or remove favorite"].firstMatch.exists)
+    assertPasteboardStringEquals(copy1)
   }
 
   func testCloseWithHotkey() throws {
@@ -492,6 +547,15 @@ class MaccyUITests: XCTestCase {
 
     simulatePopupHotkey()
     assertPopupDismissed()
+  }
+
+  private func openFavoritesTestWindow() {
+    app.terminate()
+    app.launchArguments.append("show-on-launch")
+    app.launch()
+    copyToClipboard(copy2)
+    copyToClipboard(copy1)
+    waitUntilPoppedUp()
   }
 
   private func popUpWithHotkey() {

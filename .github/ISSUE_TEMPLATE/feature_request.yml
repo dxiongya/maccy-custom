@@ -3,6 +3,9 @@ name: 💪 Feature request
 description: Suggest an idea for this project
 labels: [enhancement]
 body:
+  - type: markdown
+    attributes:
+      value: This is an unofficial personal fork. Custom feature requests belong here, not in the upstream maintainer's support queue.
   - type: checkboxes
     attributes:
       label: Before Submitting Your Feature Request

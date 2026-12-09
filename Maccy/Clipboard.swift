@@ -10,9 +10,30 @@ class Clipboard {
   private var onNewCopyHooks: [OnNewCopyHook] = []
   var changeCount: Int
 
-  private let pasteboard = NSPasteboard.general
+  // UI fixtures must remain isolated even if a key-routing regression invokes Copy.
+  private let pasteboard = AppDelegate.usesPerformanceFixture
+    ? NSPasteboard(name: NSPasteboard.Name("org.p0deje.Maccy.PerformanceFixture")) : NSPasteboard.general
 
   private var timer: Timer?
+  private var vaultCopyChangeCount: Int?
+
+  @MainActor
+  func clearVaultCopyIfUnchanged() {
+    if let count = vaultCopyChangeCount, count == pasteboard.changeCount {
+      pasteboard.clearContents()
+      changeCount = pasteboard.changeCount
+    }
+    vaultCopyChangeCount = nil
+  }
+
+  @MainActor
+  func copyVaultText(_ text: String) {
+    guard FavoritesVault.shared.touch() else { return }
+    let item = HistoryItem(contents: [HistoryItemContent(type: NSPasteboard.PasteboardType.string.rawValue,
+                                                       value: Data(text.utf8))])
+    item.vaultID = "protected-text-copy"
+    copy(item)
+  }
 
   private let dynamicTypePrefix = "dyn."
   private let microsoftSourcePrefix = "com.microsoft.ole.source."
@@ -74,6 +95,7 @@ class Clipboard {
   @MainActor
   func copy(_ item: HistoryItem?, removeFormatting: Bool = false) {
     guard let item else { return }
+    if item.vaultID != nil && !FavoritesVault.shared.touch() { return }
 
     pasteboard.clearContents()
     var contents = item.contents
@@ -101,6 +123,16 @@ class Clipboard {
 
     pasteboard.setString("", forType: .fromMaccy)
     pasteboard.setString(item.application ?? "", forType: .source)
+    if item.vaultID != nil {
+      // Keep protected copies out of this app's history and mark them for other
+      // managers that honor the concealed convention. External apps can still read them.
+      pasteboard.setString("", forType: .concealed)
+      changeCount = pasteboard.changeCount
+      vaultCopyChangeCount = changeCount
+      sync()
+      return
+    }
+    vaultCopyChangeCount = nil
     sync()
 
     Task {
@@ -111,6 +143,7 @@ class Clipboard {
 
   // Based on https://github.com/Clipy/Clipy/blob/develop/Clipy/Sources/Services/PasteService.swift.
   func paste() {
+    guard !AppDelegate.usesPerformanceFixture else { return }
     Accessibility.check()
 
     // Add flag that left/right modifier key has been pressed.
@@ -149,6 +182,7 @@ class Clipboard {
   @objc
   @MainActor
   func checkForChangesInPasteboard() { // swiftlint:disable:this cyclomatic_complexity
+    guard !FavoritesVault.shared.isBusy else { return }
     guard pasteboard.changeCount != changeCount else {
       return
     }

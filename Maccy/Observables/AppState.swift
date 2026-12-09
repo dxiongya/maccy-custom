@@ -9,6 +9,47 @@ class AppState: Sendable {
   static let shared = AppState(history: History.shared, footer: Footer())
 
   let multiSelectionEnabled = false
+  var isEditingFavorites = false
+  var keyboardFavoritePicker: KeyboardFavoritePicker?
+  private var needsInitialHistorySelection = true
+  var suppressFavoriteReturnRepeat = false
+
+  func prepareForPopupOpen() {
+    needsInitialHistorySelection = true
+    navigator.hoverSelectionWhileKeyboardNavigating = nil
+  }
+
+  // Becoming key after a child popover closes is not a new popup presentation.
+  // Only a real open may select/scroll to the first history item.
+  @discardableResult
+  func activateHistoryList() -> Bool {
+    guard !isEditingFavorites else { return false }
+    navigator.isKeyboardNavigating = true
+    if needsInitialHistorySelection {
+      needsInitialHistorySelection = false
+      navigator.select(item: history.unpinnedItems.first ?? history.pinnedItems.first)
+    }
+    return true
+  }
+
+  @MainActor
+  func openKeyboardFavoritePicker() {
+    if !FavoritesVault.shared.canAccess { FavoritesVault.shared.requestUnlock(); return }
+    guard !isEditingFavorites, let item = navigator.leadHistoryItem else { return }
+    isEditingFavorites = true
+    navigator.isKeyboardNavigating = true
+    navigator.hoverSelectionWhileKeyboardNavigating = nil
+    preview.cancelAutoOpen()
+    keyboardFavoritePicker = KeyboardFavoritePicker(item: item)
+  }
+
+  func closeKeyboardFavoritePicker() {
+    guard keyboardFavoritePicker != nil else { return }
+    keyboardFavoritePicker = nil
+    isEditingFavorites = false
+    navigator.hoverSelectionWhileKeyboardNavigating = nil
+    navigator.isKeyboardNavigating = true
+  }
 
   var appDelegate: AppDelegate?
   var popup: Popup
@@ -26,7 +67,7 @@ class AppState: Sendable {
   }
 
   var menuIconText: String {
-    var title = history.unpinnedItems.first?.text.shortened(to: 100)
+    var title = history.unpinnedItems.first(where: { $0.item.vaultID == nil })?.text.shortened(to: 100)
       .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     title.unicodeScalars.removeAll(where: CharacterSet.newlines.contains)
     return title.shortened(to: 20)

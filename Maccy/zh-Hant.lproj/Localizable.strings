@@ -30,3 +30,28 @@
 "history_item_image_accessibility_label_no_app" = "影像，%d×%d";
 "history_item_image_accessibility_generic" = "影像";
 "toolbar_remove_paste_stack_action" = "停止貼上堆疊";
+
+/* Favorites and folders */
+"Default favorites" = "預設收藏";
+"History" = "歷史";
+"Pinned" = "置頂";
+"Pin" = "置頂";
+"Unpin" = "取消置頂";
+"Add to favorites" = "收藏";
+"Move or remove favorite" = "管理收藏";
+"Save to favorites" = "收藏至檔案夾";
+"Folder name" = "檔案夾名稱";
+"New folder" = "新增檔案夾";
+"Rename folder" = "重新命名檔案夾";
+"Create" = "建立";
+"Save" = "儲存";
+"Cancel" = "取消";
+"Remove from favorites" = "取消收藏";
+"Use a unique, non-empty folder name." = "名稱不能留空或與其他檔案夾重複。";
+"Could not save. Please try again." = "儲存失敗，請重試。";
+"No favorites yet" = "這個檔案夾尚無收藏";
+"No matching favorites" = "沒有符合的收藏";
+"Click the star next to an item to save it here." = "點擊項目旁的星號，即可收藏至此。";
+"Clear history; pinned items and favorites are kept." = "清除歷史，保留置頂和收藏。";
+"Pinned items and favorites will be kept." = "置頂和收藏內容將會保留。";
+"All history, pinned items and favorites will be deleted." = "所有歷史、置頂和收藏內容都將刪除。";

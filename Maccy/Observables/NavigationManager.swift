@@ -13,10 +13,16 @@ class NavigationManager { // swiftlint:disable:this type_body_length
 
   var selection: Selection<HistoryItemDecorator> = Selection() {
     willSet {
-      selection.forEach { _, item in item.selectionIndex = -1 }
-      newValue.forEach { index, item in item.selectionIndex = index }
+      selection.forEach { _, item in
+        if !newValue.items.contains(item) { item.selectionIndex = -1 }
+      }
+      newValue.forEach { index, item in
+        if item.selectionIndex != index { item.selectionIndex = index }
+      }
+      if selectionCount != newValue.count { selectionCount = newValue.count }
     }
   }
+  private(set) var selectionCount = 0
 
   var scrollTarget: UUID?
   var leadSelection: UUID? {
@@ -62,7 +68,7 @@ class NavigationManager { // swiftlint:disable:this type_body_length
 
   var isManualMultiSelect: Bool = false
   var isMultiSelectInProgress: Bool {
-    return isManualMultiSelect || selection.count > 1
+    return isManualMultiSelect || selectionCount > 1
   }
 
   var hoverSelectionWhileKeyboardNavigating: UUID?
@@ -71,7 +77,7 @@ class NavigationManager { // swiftlint:disable:this type_body_length
       if !isKeyboardNavigating && !isMultiSelectInProgress,
          let hoverSelection = hoverSelectionWhileKeyboardNavigating {
         hoverSelectionWhileKeyboardNavigating = nil
-        select(id: hoverSelection)
+        selectWithoutScrolling(id: hoverSelection)
       }
     }
   }
@@ -180,6 +186,7 @@ class NavigationManager { // swiftlint:disable:this type_body_length
   }
 
   private func selectInHistory(_ item: HistoryItemDecorator) {
+    guard leadHistoryItem?.id != item.id || selection.count != 1 || footer.selectedItem != nil else { return }
     leadHistoryItem = item
     selection = .init(items: [item])
     footer.selectedItem = nil

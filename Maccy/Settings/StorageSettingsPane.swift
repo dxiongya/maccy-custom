@@ -70,6 +70,7 @@ struct StorageSettingsPane: View {
   }()
 
   var body: some View {
+    ScrollView {
     Settings.Container(contentWidth: 450) {
       Settings.Section(
         bottomDivider: true,
@@ -122,7 +123,13 @@ struct StorageSettingsPane: View {
         .help(Text("SortByTooltip", tableName: "StorageSettings"))
         .accessibilityLabel(Text("SortBy", tableName: "StorageSettings"))
       }
+      #if !MACCY_PERFORMANCE_RELEASE
+      Settings.Section(label: { Text("Encrypted favorites") }) {
+        VaultSettingsView()
+      }
+      #endif
     }
+    }.frame(maxHeight: 650)
   }
 }
 

@@ -69,12 +69,45 @@ class HistoryItem {
   var lastCopiedAt: Date = Date.now
   var numberOfCopies: Int = 1
   var pin: String?
+  // Stable folder identity keeps favorites attached when a folder is renamed.
+  var favoriteFolderID: String?
+  var note: String = ""
+  // Encrypted rows contain no displayable fields. Decrypted copies are never inserted.
+  var vaultID: String?
+  var vaultMetadata: Data?
+  var vaultContents: Data?
   var title = ""
 
   @Relationship(deleteRule: .cascade, inverse: \HistoryItemContent.item)
   var contents: [HistoryItemContent] = []
 
-  @Transient private var cachedDecodedImage: NSImage?
+  @Transient private var retiredFromStorage = false
+  @Transient private var recognitionTask: Task<Void, Never>?
+
+  // A queued OCR callback may outlive removal from the persistent store.
+  func retireFromStorage() {
+    retiredFromStorage = true
+    recognitionTask?.cancel()
+    recognitionTask = nil
+    clearDecodedImageCache()
+  }
+
+  // SwiftUI can render a departing row after the original model has been deleted.
+  // Keep an uninserted, independent snapshot; Data shares its bytes until mutated.
+  func displaySnapshot(includeContents: Bool = true) -> HistoryItem {
+    let snapshot = HistoryItem(contents: includeContents
+      ? contents.map { HistoryItemContent(type: $0.type, value: $0.value) } : [])
+    snapshot.application = application
+    snapshot.firstCopiedAt = firstCopiedAt
+    snapshot.lastCopiedAt = lastCopiedAt
+    snapshot.numberOfCopies = numberOfCopies
+    snapshot.pin = pin
+    snapshot.favoriteFolderID = favoriteFolderID
+    snapshot.note = note
+    snapshot.vaultID = vaultID
+    snapshot.title = title
+    return snapshot
+  }
 
   init(contents: [HistoryItemContent] = []) {
     self.firstCopiedAt = firstCopiedAt
@@ -93,10 +126,8 @@ class HistoryItem {
   }
 
   func generateTitle() -> String {
-    guard image == nil else {
-      Task {
-        self.performTextRecognition()
-      }
+    guard !hasImage else {
+      scheduleTextRecognition()
       return ""
     }
 
@@ -156,6 +187,16 @@ class HistoryItem {
     return NSAttributedString(html: data, documentAttributes: nil)
   }
 
+  var hasImage: Bool {
+    contents.contains { Self.imageTypes.contains(NSPasteboard.PasteboardType($0.type)) } || universalClipboardImage
+  }
+
+  var displayImageSource: HistoryImageSource? {
+    if let data = contentData(Self.imageTypes) { return .data(data) }
+    if universalClipboardImage, let url = fileURLs.first { return .file(url) }
+    return nil
+  }
+
   var imageData: Data? {
     var data: Data?
     data = contentData(Self.imageTypes)
@@ -167,15 +208,12 @@ class HistoryItem {
   }
 
   var image: NSImage? {
-    if let img = cachedDecodedImage {
-      return img
-    }
     guard let data = imageData else {
       return nil
     }
 
-    cachedDecodedImage = NSImage(data: data)
-    return cachedDecodedImage
+    // Callers needing an original get a temporary image, never a model-lifetime cache.
+    return NSImage(data: data)
   }
 
   var rtfData: Data? { contentData([.rtf]) }
@@ -188,8 +226,7 @@ class HistoryItem {
   }
 
   func clearDecodedImageCache() {
-    cachedDecodedImage?.recache()
-    cachedDecodedImage = nil
+    // Retained for callers; original images are no longer cached on persistent models.
   }
 
   var text: String? {
@@ -231,31 +268,13 @@ class HistoryItem {
       .compactMap { $0.value }
   }
 
-  private func performTextRecognition() {
-    guard let cgImage = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-      return
+  private func scheduleTextRecognition() {
+    guard !retiredFromStorage, recognitionTask == nil, let source = displayImageSource else { return }
+    recognitionTask = Task { @MainActor [weak self] in
+      let text = await HistoryImageRenderer.shared.recognizeText(source)
+      guard !Task.isCancelled, let self, !self.retiredFromStorage else { return }
+      if let text { self.title = text.removingScalarsUnsafeForTitleLayout() }
+      self.recognitionTask = nil
     }
-
-    let requestHandler = VNImageRequestHandler(cgImage: cgImage)
-    let request = VNRecognizeTextRequest(completionHandler: recognizeTextHandler)
-    request.recognitionLevel = .fast
-
-    do {
-      try requestHandler.perform([request])
-    } catch {
-      print("Unable to perform the request: \(error).")
-    }
-  }
-
-  private func recognizeTextHandler(request: VNRequest, error: Error?) {
-    guard let observations = request.results as? [VNRecognizedTextObservation] else {
-      return
-    }
-
-    let recognizedStrings = observations.compactMap { observation in
-      return observation.topCandidates(1).first?.string
-    }
-
-    self.title = recognizedStrings.joined(separator: "\n")
   }
 }

@@ -41,16 +41,22 @@ class Search {
       return within.map { SearchResult(object: $0) }
     }
 
+    var results: [SearchResult]
     switch Defaults[.searchMode] {
     case .mixed:
-      return mixedSearch(string: string, within: within)
+      results = mixedSearch(string: string, within: within)
     case .regexp:
-      return simpleSearch(string: string, within: within, options: .regularExpression)
+      results = simpleSearch(string: string, within: within, options: .regularExpression)
     case .fuzzy:
-      return fuzzySearch(string: string, within: within)
+      results = fuzzySearch(string: string, within: within)
     default:
-      return simpleSearch(string: string, within: within, options: .caseInsensitive)
+      results = simpleSearch(string: string, within: within, options: .caseInsensitive)
     }
+    let found = Set(results.map { $0.object.id })
+    // Notes are secondary, case-insensitive matches; never apply note indices to a title.
+    results += within.filter { !found.contains($0.id) && $0.item.note.localizedCaseInsensitiveContains(string) }
+      .map { SearchResult(object: $0) }
+    return results
   }
 
   private func fuzzySearch(string: String, within: [Searchable]) -> [SearchResult] {

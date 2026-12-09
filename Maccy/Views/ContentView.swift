@@ -5,6 +5,7 @@ struct ContentView: View {
   @State private var appState = AppState.shared
   @State private var modifierFlags = ModifierFlags()
   @State private var scenePhase: ScenePhase = .background
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   @FocusState private var searchFocused: Bool
 
@@ -32,9 +33,10 @@ struct ContentView: View {
 
               FooterView(footer: appState.footer)
             }
-            .animation(.default.speed(3), value: appState.history.items)
+            // Clipboard updates can replace/evict several rows at once. Animating the
+            // whole collection retains departing views and makes rapid copies stutter.
             .animation(
-              .default.speed(3),
+              reduceMotion || InterfaceMotion.isKeyboardInput ? nil : InterfaceMotion.easeOut(0.16),
               value: appState.history.pasteStack?.id
             )
             .padding(.horizontal, Popup.horizontalPadding)
@@ -42,7 +44,9 @@ struct ContentView: View {
               searchFocused = true
             }
             .onMouseMove {
-              appState.navigator.isKeyboardNavigating = false
+              if appState.navigator.isKeyboardNavigating {
+                appState.navigator.isKeyboardNavigating = false
+              }
             }
           } slideout: {
             SlideoutContentView()
@@ -54,9 +58,13 @@ struct ContentView: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .task {
         try? await appState.history.load()
+        #if DEBUG
+        await appState.appDelegate?.runRetirementStressIfRequested()
+        #endif
       }
     }
-    .animation(.easeInOut(duration: 0.2), value: appState.searchVisible)
+    .animation(reduceMotion || InterfaceMotion.isKeyboardInput ? nil : InterfaceMotion.easeOut(0.16),
+               value: appState.searchVisible)
     .environment(appState)
     .environment(modifierFlags)
     .environment(\.scenePhase, scenePhase)

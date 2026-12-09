@@ -37,12 +37,13 @@ struct Get: AppIntent, CustomIntentMigratedAppIntent {
       item = AppState.shared.navigator.selection.first?.item
     } else {
       let index = number - positionOffset
-      if AppState.shared.history.items.count >= index {
+      if AppState.shared.history.items.indices.contains(index) {
         item = AppState.shared.history.items[index].item
       }
     }
 
-    guard let item else {
+    // Never export protected images to Documents or expose protected text through automation.
+    guard let item, item.vaultID == nil else {
       throw AppIntentError.notFound
     }
 

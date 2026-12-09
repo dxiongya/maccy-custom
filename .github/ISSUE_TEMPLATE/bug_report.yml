@@ -6,6 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
+        This tracker is for dxiongya's unofficial custom fork. Upstream Maccy
+        maintainers are not responsible for these customizations.
         Thank you for taking the time to complete this bug report!
         This will help to find the cause of the issue faster and requires fewer follow-ups.
   - type: checkboxes
@@ -31,7 +33,7 @@ body:
   - type: textarea
     attributes:
       label: Maccy Settings
-      description: Provide the output from running 'defaults read org.p0deje.Maccy' in Terminal.app.
+      description: Share only relevant settings and your custom build/commit. Remove private values, folder names and clipboard data; do not upload databases or full preferences dumps.
       render: Shell
     validations:
       required: false

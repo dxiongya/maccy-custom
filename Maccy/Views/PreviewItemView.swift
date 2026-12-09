@@ -55,7 +55,7 @@ struct PreviewItemView: View {
       } else {
         let text = item.previewText
         if text.count >= Self.largeTextThreshold {
-          LargeTextPreviewView(text: text)
+          LargeTextPreviewView(text: text, isProtected: item.item.vaultID != nil)
             .id("textpreview-\(item.id)")
         } else {
           ScrollView {
@@ -68,6 +68,12 @@ struct PreviewItemView: View {
       }
 
       Spacer(minLength: 0)
+
+      if !item.item.note.isEmpty {
+        Label { Text(verbatim: item.item.note) } icon: { Image(systemName: "note.text") }
+          .font(.callout)
+          .padding(.vertical, 8)
+      }
 
       Divider()
         .padding(.bottom)
@@ -83,10 +89,10 @@ struct PreviewItemView: View {
         }
       }
 
-      if item.hasImage, let image = item.item.image {
+      if item.hasImage, let size = item.imageDimensions {
         HStack(spacing: 3) {
           Text("Dimensions", tableName: "PreviewItemView")
-          Text("\(Int(image.pixelSize.width))×\(Int(image.pixelSize.height))")
+          Text("\(Int(size.width))×\(Int(size.height))")
         }
       }
 
@@ -113,12 +119,16 @@ struct PreviewItemView: View {
 
 struct LargeTextPreviewView: NSViewRepresentable {
   let text: String
+  var isProtected = false
 
   func makeNSView(context: Context) -> NSScrollView {
-    return Self.makeScrollView(text: text)
+    let view = Self.makeScrollView(text: text)
+    (view.documentView as? NSTextView)?.isSelectable = !isProtected
+    return view
   }
 
   func updateNSView(_ scrollView: NSScrollView, context: Context) {
+    (scrollView.documentView as? NSTextView)?.isSelectable = !isProtected
     guard let textView = scrollView.documentView as? NSTextView, textView.string != text else {
       return
     }

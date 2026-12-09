@@ -80,9 +80,11 @@ class FloatingPanel<Content: View>: NSPanel, NSWindowDelegate {
     let finalHeight = max(min(height, size.height), miniumHeight)
     setContentSize(NSSize(width: finalWidth, height: finalHeight))
     setFrameOrigin(popupPosition.origin(size: frame.size, statusBarButton: statusBarButton))
+    if !isPresented { AppState.shared.prepareForPopupOpen() }
+    isPresented = true
+    AppState.shared.history.imageCacheGeneration += 1
     orderFrontRegardless()
     makeKey()
-    isPresented = true
 
     if popupPosition == .statusItem {
       DispatchQueue.main.async {
@@ -92,13 +94,15 @@ class FloatingPanel<Content: View>: NSPanel, NSWindowDelegate {
   }
 
   func verticallyResize(to newHeight: CGFloat) {
+    guard abs(frame.height - newHeight) > 0.5 else { return }
     var newSize = frame.size
     newSize.height = newHeight
     var newOrigin = frame.origin
     newOrigin.y += (frame.height - newSize.height)
 
     NSAnimationContext.runAnimationGroup { (context) in
-      context.duration = 0.2
+      context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.2
+      context.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
       animator().setFrame(NSRect(origin: newOrigin, size: newSize), display: true)
     }
   }
@@ -200,16 +204,22 @@ class FloatingPanel<Content: View>: NSPanel, NSWindowDelegate {
   // Close automatically when out of focus, e.g. outside click.
   override func resignKey() {
     super.resignKey()
+    // Keep only the isolated fixture window available while an automation client activates the app.
+    if AppDelegate.usesPerformanceFixture && !CommandLine.arguments.contains("strict-panel-focus") { return }
     // Don't hide if confirmation is shown.
-    if NSApp.alertWindow == nil {
+    if NSApp.alertWindow == nil && !AppState.shared.isEditingFavorites {
       close()
     }
   }
 
   override func close() {
+    AppState.shared.closeKeyboardFavoritePicker()
     super.close()
     AppState.shared.preview.state = .closed
     isPresented = false
+    // The hosting view survives closing this menu-bar panel. Explicitly release
+    // its image resources instead of waiting for SwiftUI to destroy those views.
+    AppState.shared.history.releaseImagesWhenHidden()
     statusBarButton?.isHighlighted = false
     onClose()
   }

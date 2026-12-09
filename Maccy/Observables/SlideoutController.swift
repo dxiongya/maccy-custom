@@ -65,7 +65,6 @@ enum ResizingMode {
 @Observable
 class SlideoutController {
   let logger = Logger(label: "org.p0deje.Maccy")
-  private static let animationDuration = 0.25
 
   let onContentResize: (CGFloat) -> Void
   let onSlideoutResize: (CGFloat) -> Void
@@ -159,7 +158,10 @@ class SlideoutController {
     }
 
     cancelAutoOpen()
-    withAnimation(.easeInOut(duration: Self.animationDuration), completionCriteria: .removed) {
+    let duration = InterfaceMotion.duration(InterfaceMotion.previewDuration,
+      reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+      keyboard: InterfaceMotion.isKeyboardInput)
+    withAnimation(duration == 0 ? nil : InterfaceMotion.easeOut(duration), completionCriteria: .removed) {
       if let window = nswindow {
         togglePreviewStateWithAnimation(windowFrame: window.frame)
         var newSize = window.frame.size
@@ -183,13 +185,13 @@ class SlideoutController {
             }
             // Otherwise the base is the desired position
           }
-          context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+          context.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
           context.completionHandler = {
             if self.state == expectedAnimationState {
               self.state = expectedAnimationState.animationDone()
             }
           }
-          context.duration = Self.animationDuration
+          context.duration = duration
           window.animator().setFrame(
             NSRect(origin: newOrigin, size: newSize),
             display: true

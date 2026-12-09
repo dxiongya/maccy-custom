@@ -5,6 +5,13 @@ import SwiftUI
 
 class AppDelegate: NSObject, NSApplicationDelegate {
   static let isTesting = CommandLine.arguments.contains("enable-testing")
+  static var usesPerformanceFixture: Bool {
+    #if DEBUG
+    return isTesting && CommandLine.arguments.contains("performance-fixture")
+    #else
+    return false
+    #endif
+  }
   var panel: FloatingPanel<ContentView>!
 
   @objc
@@ -49,13 +56,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     // Bridge FloatingPanel via AppDelegate.
     AppState.shared.appDelegate = self
+    FavoritesVault.shared.initialize()
 
-    Clipboard.shared.onNewCopy { History.shared.add($0) }
-    Clipboard.shared.start()
+    if !Self.usesPerformanceFixture {
+      Clipboard.shared.onNewCopy { History.shared.add($0) }
+      Clipboard.shared.start()
 
-    Task {
-      for await _ in Defaults.updates(.clipboardCheckInterval, initial: false) {
-        Clipboard.shared.restart()
+      Task {
+        for await _ in Defaults.updates(.clipboardCheckInterval, initial: false) {
+          Clipboard.shared.restart()
+        }
       }
     }
 
@@ -109,6 +119,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     migrateUserDefaults()
     disableUnusedGlobalHotkeys()
 
+    #if DEBUG
+    if Self.usesPerformanceFixture { seedPerformanceFixture() }
+    #endif
+
     panel = FloatingPanel(
       contentRect: NSRect(origin: .zero, size: Defaults[.windowSize]),
       identifier: Bundle.main.bundleIdentifier ?? "org.p0deje.Maccy",
@@ -117,12 +131,96 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     ) {
       ContentView()
     }
+    #if DEBUG
+    // UI tests can open the panel without depending on the machine's menu-bar
+    // layout or permission to synthesize a global shortcut.
+    if Self.isTesting && CommandLine.arguments.contains("show-on-launch") {
+      DispatchQueue.main.async {
+        self.panel.open(height: AppState.shared.popup.height, at: .center)
+      }
+    }
+    #endif
   }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    if Self.usesPerformanceFixture {
+      if AppState.shared.isEditingFavorites { return true }
+      if !panel.isPresented { panel.open(height: AppState.shared.popup.height, at: .center) }
+      panel.makeKeyAndOrderFront(nil)
+      return true
+    }
     panel.toggle(height: AppState.shared.popup.height)
     return true
   }
+
+  #if DEBUG
+  private var didRunRetirementStress = false
+
+  @MainActor
+  func runRetirementStressIfRequested() async {
+    guard Self.usesPerformanceFixture, CommandLine.arguments.contains("retirement-stress"),
+          !didRunRetirementStress else { return }
+    didRunRetirementStress = true
+    let history = History.shared
+    let imageData = history.all.first(where: \.hasImage)?.item.imageData
+    let savedSize = Defaults[.size]
+    defer { Defaults[.size] = savedSize }
+    Defaults[.size] = 20
+    var departed: [HistoryItemDecorator] = []
+    for index in 0..<200 {
+      guard !Task.isCancelled else { return }
+      let model = HistoryItem()
+      Storage.shared.context.insert(model)
+      model.title = "Retirement fixture \(index / 2)"
+      model.contents = [HistoryItemContent(type: NSPasteboard.PasteboardType.string.rawValue,
+                                          value: Data(model.title.utf8))]
+      if (index / 2).isMultiple(of: 3), let imageData {
+        model.contents.append(HistoryItemContent(type: NSPasteboard.PasteboardType.png.rawValue, value: imageData))
+      }
+      let row = history.add(model)
+      departed.append(row)
+      AppState.shared.navigator.select(item: row)
+      row.ensureThumbnailImage()
+      if index.isMultiple(of: 7) { history.delete(row) }
+      try? Storage.shared.context.save()
+      // Retain departing views across a run-loop boundary, just like a SwiftUI diff.
+      try? await Task.sleep(for: .milliseconds(100))
+      for old in departed.suffix(30) { _ = old.accessibilityLabel; _ = old.previewText }
+    }
+    NSLog("Maccy retirement stress complete: 200 updates; %d live rows", history.all.count)
+    AppState.shared.navigator.select(item: history.items.first)
+  }
+
+  @MainActor
+  private func seedPerformanceFixture() {
+    // Model-only fixtures: never write to the machine-wide pasteboard or production storage.
+    Defaults[.size] = 500
+    Defaults[.favoriteFolders]["keyboard-fixture"] = "Keyboard QA"
+    Defaults[.openPreviewAutomatically] = false
+    let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2400, pixelsHigh: 1600,
+      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+    NSColor.systemTeal.setFill()
+    NSRect(x: 0, y: 0, width: 2400, height: 1600).fill()
+    NSColor.systemOrange.setFill()
+    NSRect(x: 200, y: 200, width: 900, height: 800).fill()
+    NSGraphicsContext.restoreGraphicsState()
+    let data = bitmap.representation(using: .png, properties: [:])!
+    for index in 0..<200 {
+      let item = HistoryItem()
+      Storage.shared.context.insert(item)
+      item.title = String(format: "Performance fixture %03d — 测试条目", index)
+      item.contents = [HistoryItemContent(type: NSPasteboard.PasteboardType.string.rawValue,
+                                          value: item.title.data(using: .utf8))]
+      if index.isMultiple(of: 3) {
+        item.contents.append(HistoryItemContent(type: NSPasteboard.PasteboardType.png.rawValue, value: data))
+      }
+    }
+    try? Storage.shared.context.save()
+  }
+  #endif
 
   func applicationWillTerminate(_ notification: Notification) {
     if Defaults[.clearOnQuit] {

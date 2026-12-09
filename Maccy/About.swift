@@ -26,6 +26,12 @@ class About {
     let credits = NSMutableAttributedString(string: "",
                                             attributes: [NSAttributedString.Key.foregroundColor: NSColor.labelColor])
     credits.append(links)
+    let forkCredit = NSMutableAttributedString(
+      string: "\n\nMaccy Custom — unofficial fork by dxiongya\nBased on Maccy by Alex Rodionov & contributors\nCustom fork source & support",
+      attributes: [.foregroundColor: NSColor.labelColor])
+    let supportRange = (forkCredit.string as NSString).range(of: "Custom fork source & support")
+    forkCredit.addAttribute(.link, value: "https://github.com/dxiongya/maccy-custom", range: supportRange)
+    credits.append(forkCredit)
     credits.append(NSAttributedString(string: "\n\n"))
     credits.append(kossCredits)
     credits.append(NSAttributedString(string: "\n"))

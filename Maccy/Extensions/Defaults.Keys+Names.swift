@@ -25,6 +25,11 @@ extension Defaults.Keys {
 #endif
 
   static let clearOnQuit = Key<Bool>("clearOnQuit", default: false, suite: preferencesSuite)
+  static let vaultUnlockMinutes = Key<Int>("vaultUnlockMinutes", default: 15, suite: preferencesSuite)
+  static let vaultAutoRenew = Key<Bool>("vaultAutoRenew", default: true, suite: preferencesSuite)
+  static let favoriteFolders = Key<[String: String]>(
+    "favoriteFolders", default: ["default": String(localized: "Default favorites")], suite: preferencesSuite
+  )
   static let clearSystemClipboard = Key<Bool>("clearSystemClipboard", default: false, suite: preferencesSuite)
   static let clipboardCheckInterval = Key<Double>("clipboardCheckInterval", default: 0.5, suite: preferencesSuite)
   static let enabledPasteboardTypes = Key<Set<NSPasteboard.PasteboardType>>(

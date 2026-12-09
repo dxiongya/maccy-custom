@@ -29,10 +29,10 @@ class Footer: ItemsContainer {
       FooterItem(
         title: "clear",
         shortcuts: [KeyShortcut(key: .delete, modifierFlags: [.command, .option])],
-        help: "clear_tooltip",
+        help: "Clear history; pinned items and favorites are kept.",
         confirmation: .init(
           message: "clear_alert_message",
-          comment: "clear_alert_comment",
+          comment: "Pinned items and favorites will be kept.",
           confirm: "clear_alert_confirm",
           cancel: "clear_alert_cancel"
         ),
@@ -48,7 +48,7 @@ class Footer: ItemsContainer {
         help: "clear_all_tooltip",
         confirmation: .init(
           message: "clear_alert_message",
-          comment: "clear_alert_comment",
+          comment: "All unencrypted history, pins and favorites will be deleted. Encrypted favorites are kept.",
           confirm: "clear_alert_confirm",
           cancel: "clear_alert_cancel"
         ),

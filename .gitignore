@@ -3,3 +3,18 @@ Maccy.xcodeproj/project.xcworkspace/xcshareddata
 .idea
 .DS_Store
 Maccy/.DS_Store
+
+# Local builds and clipboard data must never be published.
+DerivedData/
+.build/
+*.xcresult/
+*.profraw
+*.profdata
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+*.app/
+.env
+.env.*
+!.env.example

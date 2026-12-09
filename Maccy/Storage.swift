@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+import SQLite3
 
 @MainActor
 class Storage {
@@ -27,7 +28,7 @@ class Storage {
     #endif
 
     do {
-      container = try ModelContainer(for: HistoryItem.self, configurations: config)
+      container = try ModelContainer(for: HistoryItem.self, VaultConfiguration.self, configurations: config)
     } catch let error {
       fatalError("Cannot load database: \(error.localizedDescription).")
     }
@@ -50,6 +51,30 @@ class Storage {
     try context.save()
 
     return count
+  }
+
+  // Compact the live store after a committed migration. Never promise erasure of
+  // APFS snapshots, Time Machine, external files, or backups made before encryption.
+  func compactAfterVaultMigration() async throws {
+    #if DEBUG
+    if AppDelegate.isTesting { return }
+    #endif
+    try context.save()
+    let path = url.path
+    try await Task.detached(priority: .utility) {
+      var db: OpaquePointer?
+      guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
+        if let db { sqlite3_close(db) }
+        throw VaultFailure.busy
+      }
+      defer { sqlite3_close(db) }
+      sqlite3_busy_timeout(db, 2_000)
+      guard sqlite3_wal_checkpoint_v2(db, nil, SQLITE_CHECKPOINT_TRUNCATE, nil, nil) == SQLITE_OK,
+            sqlite3_exec(db, "VACUUM", nil, nil, nil) == SQLITE_OK,
+            sqlite3_wal_checkpoint_v2(db, nil, SQLITE_CHECKPOINT_TRUNCATE, nil, nil) == SQLITE_OK else {
+        throw VaultFailure.busy
+      }
+    }.value
   }
 
   // Titles stored before the sanitization in `HistoryItem.generateTitle()` may
